@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+#include <skeleton64.dtsi>
+#include <lk2nd.dtsi>
+
+/ {
+	qcom,msm-id = <QCOM_ID_MSM8917 0>;
+	qcom,board-id = <QCOM_BOARD_ID(QRD, 1, 0) 0>;
+};
+
+/*
+ * Bootleg "Samsung SM-W2019" flip phone: MSM8917 + PMI8937, QRD SKU5 based.
+ * Default keys stay active: Power = PON, Volume Down = PON RESIN,
+ * Volume Up = TLMM 91. The fingerprint and aux (next to the volume
+ * rocker) buttons act as extra Power keys.
+ */
+&lk2nd {
+	model = "Bootleg Samsung SM-W2019 (MSM8917)";
+	compatible = "bootleg,w2019";
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		lk2nd,keep-default-keys;
+
+		fingerprint {
+			lk2nd,code = <KEY_POWER>;
+			gpios = <&tlmm 93 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		};
+
+		aux {
+			lk2nd,code = <KEY_POWER>;
+			gpios = <&tlmm 124 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		};
+	};
+};
