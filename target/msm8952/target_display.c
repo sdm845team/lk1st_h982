@@ -53,6 +53,13 @@
 #include "include/display_resource.h"
 #include "gcdb_display.h"
 
+#if W2019_DISPLAY
+#include <kernel/event.h>
+#include <kernel/thread.h>
+#include <platform/interrupts.h>
+#include <platform/irqs.h>
+#endif
+
 #define PWM_DUTY_US 13
 #define PWM_PERIOD_US 27
 
@@ -303,6 +310,111 @@ static int pwm_backlight_ctrl(uint8_t enable)
 	return NO_ERROR;
 }
 
+#if W2019_DISPLAY
+/* Bootleg SM-W2019 (MSM8917 QRD SKU5 based): vendor display GPIOs, from stock aboot */
+/* Hall sensor GPIO 48: 1 = lid open (inner panel), 0 = closed (outer panel) */
+static int w2019_outer;
+#define W2019_BL_GPIO	(w2019_outer ? 127 : 128)	/* en-bl-a : en-bl-b */
+
+static void w2019_gpio_out(uint32_t gpio, uint32_t val)
+{
+	gpio_tlmm_config(gpio, 0, GPIO_OUTPUT, GPIO_NO_PULL, GPIO_8MA, 1); /* bit9 = OE */
+	gpio_set_dir(gpio, val);
+}
+
+#define W2019_HALL_GPIO		48
+#define W2019_MUX_GPIO		47
+#define W2019_RESET_GPIO	60
+#define TLMM_INTR_CFG(x)	(GPIO_CONFIG_ADDR(x) + 0x8)
+#define TLMM_INTR_STATUS(x)	(GPIO_CONFIG_ADDR(x) + 0xc)
+#define TLMM_SUMMARY_IRQ	(GIC_SPI_START + 208)
+
+int w2019_panel_reinit(void);
+
+static event_t w2019_hall_event;
+static volatile bool w2019_active;
+
+static enum handler_return w2019_hall_irq(void *arg)
+{
+	if (!(readl(TLMM_INTR_STATUS(W2019_HALL_GPIO)) & 1))
+		return INT_NO_RESCHEDULE;
+	writel(0, TLMM_INTR_STATUS(W2019_HALL_GPIO));
+	event_signal(&w2019_hall_event, false);
+	return INT_RESCHEDULE;
+}
+
+static void w2019_switch_panel(int outer)
+{
+	gpio_set_dir(W2019_BL_GPIO, 0);		/* old backlight off */
+	w2019_outer = outer;
+	gpio_set_dir(W2019_MUX_GPIO, outer ? 0 : 2);
+	/* Reset pulse as stock: 1 - 0 - 1, 1/50/50 ms */
+	gpio_set_dir(W2019_RESET_GPIO, 2);
+	mdelay(1);
+	gpio_set_dir(W2019_RESET_GPIO, 0);
+	mdelay(50);
+	gpio_set_dir(W2019_RESET_GPIO, 2);
+	mdelay(50);
+	if (w2019_panel_reinit())
+		dprintf(CRITICAL, "w2019: panel re-init failed\n");
+	mdelay(10);
+	gpio_set_dir(W2019_BL_GPIO, 2);		/* new backlight on */
+	dprintf(INFO, "w2019: switched to %s panel\n", outer ? "outer" : "inner");
+}
+
+static int w2019_hall_thread(void *arg)
+{
+	for (;;) {
+		event_wait(&w2019_hall_event);
+		thread_sleep(50);	/* debounce */
+		if (!w2019_active)
+			break;
+		int outer = !gpio_status(W2019_HALL_GPIO);
+		if (outer != w2019_outer)
+			w2019_switch_panel(outer);
+	}
+	return 0;
+}
+
+static void w2019_hall_start(void)
+{
+	thread_t *t;
+
+	event_init(&w2019_hall_event, false, EVENT_FLAG_AUTOUNSIGNAL);
+	w2019_active = true;
+	t = thread_create("w2019-hall", w2019_hall_thread, NULL,
+			  DEFAULT_PRIORITY, DEFAULT_STACK_SIZE);
+	if (!t)
+		return;
+	thread_resume(t);
+
+	writel(0, TLMM_INTR_STATUS(W2019_HALL_GPIO));
+	/* enable | dual edge (3 << 2) | raw status | target APPS (4 << 5) */
+	writel(BIT(0) | (3 << 2) | BIT(4) | (4 << 5), TLMM_INTR_CFG(W2019_HALL_GPIO));
+	register_int_handler(TLMM_SUMMARY_IRQ, w2019_hall_irq, NULL);
+	unmask_interrupt(TLMM_SUMMARY_IRQ);
+}
+
+static void w2019_hall_stop(void)
+{
+	if (!w2019_active)
+		return;
+	w2019_active = false;
+	mask_interrupt(TLMM_SUMMARY_IRQ);
+	writel(0, TLMM_INTR_CFG(W2019_HALL_GPIO));
+	writel(0, TLMM_INTR_STATUS(W2019_HALL_GPIO));
+	event_signal(&w2019_hall_event, false);
+}
+
+/* Stock order: bias after panel reset + MDP setup, right before DSI on-commands */
+void w2019_lcd_bias_on(void)
+{
+	gpio_set_dir(33, 2);	/* LCD +5V */
+	mdelay(5);
+	gpio_set_dir(38, 2);	/* LCD -5V */
+}
+#endif
+
 int target_backlight_ctrl(struct backlight *bl, uint8_t enable)
 {
 	uint32_t ret = NO_ERROR;
@@ -310,6 +422,15 @@ int target_backlight_ctrl(struct backlight *bl, uint8_t enable)
 
 	if (bl->bl_interface_type == BL_DCS)
 		return ret;
+
+#if W2019_DISPLAY
+	if (enable) {
+		mdelay(10);
+		gpio_set_dir(W2019_BL_GPIO, 2);
+	} else {
+		gpio_set_dir(W2019_BL_GPIO, 0);
+	}
+#endif
 
 	if ((pmic_type == PMIC_IS_PMI632) &&
 		(bl->bl_interface_type == BL_PWM)) {
@@ -785,6 +906,21 @@ void target_display_init(const char *panel_name)
 	set_panel_cmd_string(panel_name);
 	oem = mdss_dsi_get_oem_data();
 
+#if W2019_DISPLAY
+	gpio_tlmm_config(48, 0, GPIO_INPUT, GPIO_PULL_DOWN, GPIO_2MA, 0);
+	udelay(100);
+	w2019_outer = !gpio_status(48);
+	dprintf(INFO, "w2019: lid %s, using %s panel\n",
+		w2019_outer ? "closed" : "open", w2019_outer ? "outer" : "inner");
+	w2019_gpio_out(47, w2019_outer ? 0 : 2);	/* en-mipi-sel: high = inner */
+	w2019_gpio_out(127, 0);	/* en-bl-a */
+	w2019_gpio_out(128, 0);	/* en-bl-b */
+	w2019_gpio_out(129, 2);	/* 3v3 */
+	w2019_gpio_out(50, 2);	/* 1v8 */
+	w2019_gpio_out(33, 0);	/* LCD +5V */
+	w2019_gpio_out(38, 0);	/* LCD -5V */
+#endif
+
 	if (!strcmp(oem.panel, NO_PANEL_CONFIG)
 		|| !strcmp(oem.panel, SIM_VIDEO_PANEL)
 		|| !strcmp(oem.panel, SIM_CMD_PANEL)
@@ -812,6 +948,11 @@ void target_display_init(const char *panel_name)
 		}
 	} while (++panel_loop <= oem_panel_max_auto_detect_panels());
 
+#if W2019_DISPLAY
+	if (!ret)
+		w2019_hall_start();
+#endif
+
 	if (!oem.cont_splash) {
 		dprintf(INFO, "Forcing continuous splash disable\n");
 		target_force_cont_splash_disable(true);
@@ -820,5 +961,8 @@ void target_display_init(const char *panel_name)
 
 void target_display_shutdown(void)
 {
+#if W2019_DISPLAY
+	w2019_hall_stop();
+#endif
 	gcdb_display_shutdown();
 }

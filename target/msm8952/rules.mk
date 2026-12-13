@@ -60,3 +60,7 @@ ifeq ($(ENABLE_MDTP_SUPPORT),1)
 OBJS += \
 	$(LOCAL_DIR)/mdtp_defs.o
 endif
+
+ifeq ($(W2019_DISPLAY),1)
+DEFINES += W2019_DISPLAY=1
+endif

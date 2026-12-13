@@ -290,6 +290,20 @@ msm_display_on_out:
 	return ret;
 }
 
+#if W2019_DISPLAY
+void w2019_lcd_bias_on(void);
+int mdss_dsi_panel_initialize(struct mipi_panel_info *mipi, uint32_t broadcast);
+
+/* Re-send panel-on commands (video keeps streaming); used after a DSI mux switch */
+int w2019_panel_reinit(void)
+{
+	if (!panel)
+		return ERR_NOT_VALID;
+	return mdss_dsi_panel_initialize(&panel->panel_info.mipi,
+					 panel->panel_info.mipi.broadcast);
+}
+#endif
+
 int msm_display_init(struct msm_fb_panel_data *pdata)
 {
 	int ret = NO_ERROR;
@@ -360,6 +374,10 @@ int msm_display_init(struct msm_fb_panel_data *pdata)
 		ret = panel->dsi2HDMI_config(&(panel->panel_info));
 	if (ret)
 		goto msm_display_init_out;
+
+#if W2019_DISPLAY
+	w2019_lcd_bias_on();
+#endif
 
 	ret = msm_display_config();
 	if (ret)
