@@ -57,6 +57,13 @@ int oem_panel_select(const char *panel_name, struct panel_struct *panel,
 {
 	panel_select(LK2ND_DISPLAY)(panel, pinfo, phy_db);
 
+#if W2019_DISPLAY
+	/* CAF msm8952 (non-8956) default; a generated header may define other values */
+	memcpy(panel_regulator_settings, dcdc_regulator_settings_lpm, REGULATOR_SIZE);
+	pinfo->pipe_type = MDSS_MDP_PIPE_TYPE_RGB;	/* as CAF msm8952 oem_panel.c */
+	phy_db->regulator_mode = DSI_PHY_REGULATOR_LDO_MODE;	/* stock aboot + DT qcom,regulator-ldo-mode */
+#endif
+
 #if TARGET_MSM8916
 	if (phy_db->regulator_mode == DSI_PHY_REGULATOR_LDO_MODE)
 		memcpy(panel_regulator_settings, ldo_regulator_settings, REGULATOR_SIZE);
