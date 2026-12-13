@@ -23,6 +23,8 @@ struct lk2nd_keymap {
 	struct gpiol_desc gpio;
 };
 static struct lk2nd_keymap keymap[LK2ND_MAX_KEYS] = {0};
+/* lk2nd,keep-default-keys: DT keys add to the default handlers instead of replacing them */
+static bool keep_default_keys;
 
 static bool target_powerkey(void)
 {
@@ -49,7 +51,7 @@ bool lk2nd_keys_pressed(uint32_t keycode)
 		}
 	}
 
-	if (found)
+	if (found && !keep_default_keys)
 		return false;
 
 	/* fallback to default handlers only if the keycode wasn't set in the DT */
@@ -90,6 +92,8 @@ static int lk2nd_keys_init(const void *dtb, int node)
 	int i = 0, subnode, keycode, len, ret;
 	struct gpiol_desc gpio;
 	const uint32_t *val;
+
+	keep_default_keys = fdt_getprop(dtb, node, "lk2nd,keep-default-keys", NULL) != NULL;
 
 	dprintf(SPEW, " | label | code  | gpio        |\n");
 
