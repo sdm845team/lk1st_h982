@@ -105,6 +105,9 @@
 #if WITH_LK2ND_BOOT
 #include <lk2nd/boot.h>
 #endif
+#if WITH_LK2ND_KEYMASTER
+#include <lk2nd/keymaster.h>
+#endif
 
 extern  bool target_use_signed_kernel(void);
 extern void platform_uninit(void);
@@ -228,10 +231,19 @@ static const char *android_boot_dtb_idx = " androidboot.dtb_idx=";
 #endif
 #endif
 
+#if VERIFIED_BOOT || WITH_LK2ND_KEYMASTER
+static const char *keymaster_v1= " androidboot.keymaster=1";
+#endif
+
+/* lk1st does not verify images. fastbootd refuses to flash without this. */
+#if !VERIFIED_BOOT && !WITH_LK2ND_DEVICE_2ND
+#define CMDLINE_UNVERIFIED 1
+static const char *unverified_state = " androidboot.verifiedbootstate=orange";
+#endif
+
 #if VERIFIED_BOOT
 static const char *verity_mode = " androidboot.veritymode=";
 static const char *verified_state= " androidboot.verifiedbootstate=";
-static const char *keymaster_v1= " androidboot.keymaster=1";
 //indexed based on enum values, green is 0 by default
 
 struct verified_boot_verity_mode vbvm[] =
@@ -581,6 +593,13 @@ unsigned char *update_cmdline(const char * cmdline)
 		cmdline_len += strlen(keymaster_v1);
 	}
 #endif
+#if CMDLINE_UNVERIFIED
+	cmdline_len += strlen(unverified_state);
+#endif
+#if WITH_LK2ND_KEYMASTER
+	if (lk2nd_keymaster_active())
+		cmdline_len += strlen(keymaster_v1);
+#endif
 
 
 	if (vbcmdline != NULL) {
@@ -848,6 +867,20 @@ unsigned char *update_cmdline(const char * cmdline)
 			while ((*dst++ = *src++));
 			src = keymaster_v1;
 			if(have_cmdline) --dst;
+			while ((*dst++ = *src++));
+		}
+#endif
+#if CMDLINE_UNVERIFIED
+		src = unverified_state;
+		if (have_cmdline) --dst;
+		have_cmdline = 1;
+		while ((*dst++ = *src++));
+#endif
+#if WITH_LK2ND_KEYMASTER
+		if (lk2nd_keymaster_active()) {
+			src = keymaster_v1;
+			if (have_cmdline) --dst;
+			have_cmdline = 1;
 			while ((*dst++ = *src++));
 		}
 #endif
@@ -1221,6 +1254,12 @@ void boot_linux(void *kernel, unsigned *tags,
 		boot_type |= BOOT_ANDROID;
 	if (strcmp(cmdline, "lk2nd") == 0)
 		boot_type |= BOOT_LK2ND;
+
+#if WITH_LK2ND_KEYMASTER
+	/* Before the cmdline is built: it tells the kernel that QSEE is set up */
+	if ((boot_type & BOOT_ANDROID) && !(boot_type & BOOT_LK2ND))
+		lk2nd_keymaster_start();
+#endif
 
 	final_cmdline = update_cmdline2(cmdline, boot_type);
 

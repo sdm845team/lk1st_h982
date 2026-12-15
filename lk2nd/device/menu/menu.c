@@ -13,6 +13,7 @@
 #include <sys/types.h>
 
 #include <lk2nd/device/keys.h>
+#include <lk2nd/splash.h>
 #include <lk2nd/util/minmax.h>
 #include <lk2nd/version.h>
 
@@ -289,6 +290,11 @@ void display_default_image_on_screen(void)
 {
 	struct fbcon_config *fb = fbcon_display();
 	int y, incr;
+
+#if W2019_DISPLAY
+	if (lk2nd_splash_bmp())
+		return;
+#endif
 
 	/*
 	 * Make sure the specified line lenght fits on the screen.

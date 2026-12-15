@@ -4,6 +4,10 @@ LOCAL_DIR := $(GET_LOCAL_DIR)
 OBJS += \
 	$(LOCAL_DIR)/simplefb.o
 
+ifeq ($(W2019_DISPLAY),1)
+OBJS += $(LOCAL_DIR)/splash-bmp.o
+endif
+
 ifeq ($(LK2ND_DISPLAY), cont-splash)
 include $(LOCAL_DIR)/cont-splash/rules.mk
 DEFINES += LK2ND_DISPLAY_CONT_SPLASH=1

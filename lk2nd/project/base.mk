@@ -32,6 +32,15 @@ ifneq ($(filter ENABLE_KASLRSEED_SUPPORT=1,$(DEFINES)),)
 MODULES += lk2nd/rng-seed
 endif
 
+# Load the keymaster TA and set the root of trust before booting Android.
+# Set after including the project makefile, so that devinfo stays in its partition
+# instead of moving to RPMB (USE_RPMB_FOR_DEVINFO).
+ifeq ($(LK2ND_KEYMASTER), 1)
+ENABLE_SECAPP_LOADER := 1
+ENABLE_RPMB_SUPPORT := 1
+MODULES += lk2nd/keymaster
+endif
+
 # Disable SMP spin table if unsupported (without throwing errors)
 LK2ND_SMP_OPTIONAL := 1
 
